@@ -1,6 +1,6 @@
 # Feature plan: Home-button redirect on Samsung (guarded native helpers)
 
-Status: P1 done — read-only query helper ported (`samsung/native/Query.cs`, runner `samsung/native/run-query.sh`); verified on the S85F (uid 0, 32-bit, firmware `T-PTMFUABC-0100`): prints home_operation (aul), the 4 vconf keys, auto_start, launcher_boot_supported; no writes in the file. Control.cs (apply/restore) is next (P4).
+Status: P2 done — runner `samsung/native/run_home.py` (model guard -> stage -> run -> capture -> clean up; `save-baseline` mode) plus an off-TV baseline in Control.cs shape `{Home, Strings, Autostart}` (matches P0's `baseline-s85f.json`; path via the `BASELINE` env var, never committed). It runs as uid 0 over the hyperuart transport, in the build container (tv-bridge is SSH-unreachable from here); the helper is re-staged every run and the TV's settings are left unchanged. P1 done — read-only query helper `samsung/native/Query.cs` (runner `run-query.sh`) verified on the S85F (uid 0, 32-bit, firmware `T-PTMFUABC-0100`). Control.cs (apply/restore) is next.
 
 ## The gap
 
