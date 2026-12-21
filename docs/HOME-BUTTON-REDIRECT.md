@@ -1,6 +1,6 @@
 # Feature plan: Home-button redirect on Samsung (guarded native helpers)
 
-Status: planning only — no code yet.
+Status: P1 done — read-only query helper ported (`samsung/native/Query.cs`, runner `samsung/native/run-query.sh`); verified on the S85F (uid 0, 32-bit, firmware `T-PTMFUABC-0100`): prints home_operation (aul), the 4 vconf keys, auto_start, launcher_boot_supported; no writes in the file. Control.cs (apply/restore) is next (P4).
 
 ## The gap
 
