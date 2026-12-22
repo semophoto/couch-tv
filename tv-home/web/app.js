@@ -7622,6 +7622,10 @@
       { ic: ICONS.sliders, ti: t("gear_home"), sub: updReady() ? t("upd_gear", { v: UPD.latest, c: UPD.current || "" }) : t("gear_home_sub"), act: openSettings },
       { ic: ICONS.gear, ti: t("gear_tv"), sub: t("gear_tv_sub"), act: openTvSettings }
     ];
+    // Back to the TV's own UI (Samsung): same action as the This TV row, here on the gear too so it is one press
+    var canStockUi = false;
+    try { canStockUi = !!(TV && TV.openStockHome && TV.hasStockHome && TV.hasStockHome()); } catch (e) {}
+    if (canStockUi) items.push({ ic: ICONS.livetv, ti: t("back_to_tv_ui"), sub: t("stock_home_sub"), act: function () { closeGear(); paintFocus(); try { if (TV.openStockHome()) return; } catch (e) {} tvNote(t("stock_home_none"), 9000); } });
     if (!GEAR_SHORT && (nativeSettingsScreen() || (ON_TV && !OFFLINE))) {
       items.push({ ic: ICONS.network, ti: t("network"), sub: t("net_sub"), act: function () { closeGear(); paintFocus(); openSettingsScreen("network"); } });
       items.push({ ic: ICONS.bluetooth, ti: t("bluetooth"), sub: t("bt_sub"), act: function () { closeGear(); paintFocus(); openSettingsScreen("bluetooth"); } });
