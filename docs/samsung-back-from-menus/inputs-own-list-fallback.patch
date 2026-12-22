@@ -1,0 +1,117 @@
+diff --git a/docs/SAMSUNG.md b/docs/SAMSUNG.md
+index 8b587b9d..767e170a 100644
+--- a/docs/SAMSUNG.md
++++ b/docs/SAMSUNG.md
+@@ -144,6 +144,7 @@ TV on the computer:
+ | Opens by itself when the TV is switched on | Yes, with the bridge running |
+ | Samsung's own Home button | Still opens Samsung's menu. Press Back or open couch-tv from the app row. Move on an app (hold OK) puts it on the Couch TV home, and the message says so and that the Home button stays Samsung's |
+ | Samsung's own settings | Yes: TV settings (the gear tile, a quick button, a dock or a widget) opens the menu the remote's Settings key opens, else the full settings, else, with a bridge, presses the Menu key. If none comes up, the screen says so |
++| The Input button and the Inputs tile | Yes: couch-tv's own list of the TV's HDMI inputs; OK shows one full screen in front of couch-tv, the way the Sky and games console tiles do, and Back returns to couch-tv. With no inputs listed, or the read failing, the button keeps its old way (with a bridge, the TV's own Source overlay) |
+ | Back to Samsung's own home screen | Home settings, This TV, **Go to the TV's own home screen** (shown when the TV lists it, or with a bridge) |
+ | Choosing your apps | Hold OK on an app, Hide from home takes it off; More apps, hold OK on an app, Move puts it on the Couch TV home. Move on an app already there picks it up to change its place. Kept on the TV with no computer |
+ | Phone remote: keys, volume, mute, open an app | Yes (the TV asks to Allow the remote once). Mute goes over UPnP |
+diff --git a/samsung/app/tizen.js b/samsung/app/tizen.js
+index 94b63db1..1584e780 100644
+--- a/samsung/app/tizen.js
++++ b/samsung/app/tizen.js
+@@ -406,6 +406,28 @@
+     return true;
+   }
+ 
++  // ---------- the TV's own inputs: couch-tv's Input menu on a Samsung ----------
++  // app.js's Input menu (inputList, openInputMenu, doInputMenu) opens when TVOS.tvInputs lists inputs; a
++  // Samsung had no TVOS.tvInputs, so the Input button went through the bridge (KEY_SOURCE, the TV's own
++  // Source overlay). VIDEOSOURCE is asynchronous and tvInputs() is not, so the list is read once at start
++  // and again whenever the page becomes visible, and kept; tvInputs() answers from that cache. A failed or
++  // empty read leaves it [], and the Input button keeps its old way (the bridge's Source overlay).
++  var inputCache = [];
++  function readInputs() {
++    try {
++      tizen.systeminfo.getPropertyValue("VIDEOSOURCE", function (info) {
++        var hdmi = [];
++        ((info && info.connected) || []).forEach(function (s) {
++          if (s && s.type === "HDMI" && s.number) hdmi.push({ id: "HDMI_" + s.number, type: "hdmi", label: "HDMI " + s.number });
++        });
++        inputCache = hdmi;
++      }, function () { inputCache = []; });
++    } catch (e) { inputCache = []; }
++  }
++  function tvInputs() { return JSON.stringify(inputCache); }
++  readInputs();
++  document.addEventListener("visibilitychange", function () { if (!document.hidden) readInputs(); });
++
+   // Runs before app.js's own keys: with Sky on screen, the home must not move behind it.
+   document.addEventListener("keydown", function (e) {
+     if (!skyOn) return;
+@@ -588,6 +610,9 @@
+     launch: launch,
+     iconUrl: iconUrl,
+     openInput: openInput,
++    // the TV's HDMI inputs, for app.js's own Input menu (empty until the first VIDEOSOURCE read lands,
++    // or when the read fails: the Input button then keeps its old way, the bridge's Source overlay)
++    tvInputs: tvInputs,
+     openSettings: openSettings,
+     // Home settings, This TV: the way back to Samsung's own home screen
+     hasStockHome: hasStockHome,
+diff --git a/tests/test_samsung_app.js b/tests/test_samsung_app.js
+index 334b0162..efdcb866 100644
+--- a/tests/test_samsung_app.js
++++ b/tests/test_samsung_app.js
+@@ -289,6 +289,57 @@ function updater(version, mem, xhr) {
+   assert.deepStrictEqual(shown, ["HDMI 3"], "nothing else opens a window");
+ }
+ 
++// ---- tizen.js: TVOS.tvInputs lists the TV's HDMI inputs for couch-tv's own Input menu ----
++{
++  // the list from VIDEOSOURCE, only the HDMI ports, in the shape app.js's Input menu reads; read once at
++  // start, and read again when the page becomes visible (VIDEOSOURCE is asynchronous, tvInputs() is not)
++  let sources = [{ type: "TV", number: 1 }, { type: "HDMI", number: 1 }, { type: "HDMI", number: 3 }];
++  let reads = 0;
++  const on = {};
++  const add = (t, f) => { (on[t] = on[t] || []).push(f); };
++  const fire = (t) => (on[t] || []).slice().forEach((f) => f({}));
++  const s = {
++    location: { search: "" }, COUCH_TIZEN: {}, COUCH_TIZEN_APPS: {}, localStorage: storage({}),
++    setTimeout() { return 0; }, clearTimeout() {}, JSON,
++    tizen: {
++      application: { getAppsInfo() {} }, tvinputdevice: { registerKey() { throw new Error("no"); } },
++      systeminfo: { getPropertyValue(name, ok) { assert.strictEqual(name, "VIDEOSOURCE"); reads++; ok({ connected: sources }); } },
++      tvwindow: { setSource(src, ok) { ok(); }, show(ok) { ok(); }, hide(ok) { ok(); } }
++    },
++    document: { hidden: false, addEventListener: add, removeEventListener() {} },
++    addEventListener: add, removeEventListener() {}
++  };
++  s.window = s;
++  run("tizen.js", s);
++  assert.deepStrictEqual(JSON.parse(s.TVOS.tvInputs()), [
++    { id: "HDMI_1", type: "hdmi", label: "HDMI 1" },
++    { id: "HDMI_3", type: "hdmi", label: "HDMI 3" }
++  ], "the HDMI ports only, in the shape app.js reads");
++  assert.strictEqual(reads, 1, "read once at start");
++  sources = [{ type: "HDMI", number: 2 }];
++  s.document.hidden = false;
++  fire("visibilitychange");
++  assert.deepStrictEqual(JSON.parse(s.TVOS.tvInputs()), [{ id: "HDMI_2", type: "hdmi", label: "HDMI 2" }], "read again when the page became visible");
++  assert.strictEqual(reads, 2, "the visible read went out");
++}
++// [] on error: a failed read lists nothing, so the Input button keeps its old way (the bridge's Source)
++{
++  const s = {
++    location: { search: "" }, COUCH_TIZEN: {}, COUCH_TIZEN_APPS: {}, localStorage: storage({}),
++    setTimeout() { return 0; }, clearTimeout() {}, JSON,
++    tizen: {
++      application: { getAppsInfo() {} }, tvinputdevice: { registerKey() { throw new Error("no"); } },
++      systeminfo: { getPropertyValue(name, ok, no) { no({ name: "NotAllowedError" }); } },
++      tvwindow: { setSource(src, ok) { ok(); }, show(ok) { ok(); }, hide(ok) { ok(); } }
++    },
++    document: { hidden: false, addEventListener() {} },
++    addEventListener() {}
++  };
++  s.window = s;
++  run("tizen.js", s);
++  assert.strictEqual(s.TVOS.tvInputs(), "[]", "a failed read lists nothing");
++}
++
+ // A minimized #327 observation plus a synthetic successful-visibility control.
+ {
+   const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/compatibility/adapter-cases.json"), "utf8")).samsung;

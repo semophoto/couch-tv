@@ -1,0 +1,71 @@
+diff --git a/samsung/app/tizen.js b/samsung/app/tizen.js
+index f12c9d98..167669a1 100644
+--- a/samsung/app/tizen.js
++++ b/samsung/app/tizen.js
+@@ -687,3 +687,66 @@
+     if (!document.hidden && !polling) jobs();
+   });
+ })();
++
++// ---------- TEST BUILD ONLY: Back-key trace for issue #2 (not in the release build) ----------
++// Keeps the last 14 events in localStorage and shows them in a small fixed box, so the box can be
++// read or photographed after reopening Couch TV. Events: keydown of the arrow, OK and Back keys
++// only (keyCode name, defaultPrevented), window blur/focus, visibilitychange and couchtv-open,
++// each with the ms since the previous event (the gap spans a restart, from the stored times).
++// On window blur, on visibility hidden, and 300 ms and 1000 ms after hidden, the TV's current
++// source (tizen.tvwindow.getSource(): type and number, or the error name) is recorded too, to see
++// whether the source tells a Back from choosing an HDMI input. Never logs typed text and never
++// calls the network.
++(function () {
++  var KEYS = { 13: "OK", 37: "LEFT", 38: "UP", 39: "RIGHT", 40: "DOWN", 10009: "BACK" };
++  var STORE = "couch.backtrace", MAX = 14;
++  var list = [];
++  try { list = JSON.parse(localStorage.getItem(STORE) || "[]"); } catch (e) {}
++  var box = null;
++  function save() { try { localStorage.setItem(STORE, JSON.stringify(list)); } catch (e) {} }
++  function paint() {
++    if (!document.body) return;
++    if (!box) {
++      box = document.createElement("div");
++      box.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:99999;max-width:640px;padding:10px 14px;" +
++        "border-radius:10px;background:rgba(0,0,0,.78);color:#fff;font:15px monospace;white-space:pre;line-height:1.35";
++      document.body.appendChild(box);
++    }
++    var out = [], prev = 0;
++    list.forEach(function (it) {
++      out.push(it.s + (prev ? "  +" + (it.t - prev) + "ms" : "") + (it.pd < 0 ? "" : "  pd=" + it.pd));
++      prev = it.t;
++    });
++    box.textContent = out.join("\n");
++  }
++  function record(name, ev) {
++    var it = { t: Date.now(), s: name, pd: ev ? (ev.defaultPrevented ? 1 : 0) : -1 };
++    list.push(it);
++    if (list.length > MAX) list = list.slice(-MAX);
++    save();
++    paint();
++    // defaultPrevented is final only after every handler has run; update it once more
++    if (ev) setTimeout(function () { it.pd = ev.defaultPrevented ? 1 : 0; save(); paint(); }, 0);
++  }
++  function sourceText() {
++    try {
++      var src = tizen.tvwindow.getSource();
++      return "src " + (src ? src.type + " " + src.number : "none");
++    } catch (e) { return "src " + ((e && e.name) || "error"); }
++  }
++  function keyName(e) { return KEYS[e.keyCode] || null; }
++  document.addEventListener("keydown", function (e) { var n = keyName(e); if (n) record("keydown " + n, e); }, true);
++  window.addEventListener("blur", function () { record("window blur, " + sourceText()); });
++  window.addEventListener("focus", function () { record("window focus"); });
++  document.addEventListener("visibilitychange", function () {
++    if (!document.hidden) { record("visibility visible"); return; }
++    record("visibility hidden, " + sourceText());
++    setTimeout(function () { record("hidden +300ms, " + sourceText()); }, 300);
++    setTimeout(function () { record("hidden +1000ms, " + sourceText()); }, 1000);
++  });
++  document.addEventListener("couchtv-open", function (e) {
++    var d = e.detail || {};
++    record("couchtv-open " + d.what + " " + d.state);
++  });
++  if (document.body) paint(); else document.addEventListener("DOMContentLoaded", paint);
++})();
