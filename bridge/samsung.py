@@ -41,6 +41,8 @@ from tv import TVUnavailable
 # The couch-tv app's id on the TV (samsung/app/config.xml). "app_id" on the TV in config.json wins.
 COUCH_APP = "CouchTVApp.Home"
 HOME_PACKAGE = "app.couchtv.launcher"
+# Samsung's settings have no app id the network can open: the remote's Menu key opens them.
+SETTINGS_PACKAGE = apps.BY_ID["settings"]["package"]
 
 # What the TV last said is on screen is only believed this long: nothing refreshes it on a timer.
 VISIBLE_FRESH = 30
@@ -674,6 +676,9 @@ class SamsungTV:
     async def launch_package(self, package):
         """Open an app. Tries each Tizen id the app is known by, installed ones first."""
         self.require()
+        if package == SETTINGS_PACKAGE:
+            await self.key("settings")
+            return "key"
         ids = self._candidates(package)
         if not ids:
             raise messages.with_key(
@@ -817,6 +822,8 @@ class SamsungTV:
 
     async def wait_for_app(self, packages, timeout=8.0):
         packages = {p for p in packages if p}
+        if SETTINGS_PACKAGE in packages:
+            return SETTINGS_PACKAGE   # opened with a key; the TV never says its own menu is on screen
         start = time.monotonic()
         end = start + timeout
         while time.monotonic() < end:

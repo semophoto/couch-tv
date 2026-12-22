@@ -7686,6 +7686,13 @@
     api("POST", "/api/launch", { app: "settings" }).catch(function () { status(t("tv_settings_none")); });
   }
 
+  // A Samsung only learns a moment later that its settings or home screen did not open (samsung/app/tizen.js)
+  document.addEventListener("couchtv-open-failed", function (e) {
+    var text = t(e.detail === "home" ? "stock_home_none" : "tv_settings_none");
+    if ($("settings").classList.contains("on")) { SET.msg = text; renderSettings(); }
+    else status(text);
+  });
+
   // ---------------- Home settings: couch-tv's own settings screen ----------------
   // A tvOS style list: the sections on the left, their rows on the right. Up and down move, OK
   // changes a row, holding OK picks a row up to move it (scenes, apps, people, quick buttons), Back
@@ -8058,12 +8065,24 @@
     if (thisTvName()) rows.push(info("tv-name", "Name", thisTvName()));
     // Open Couch TV when the TV comes on: here at the top of This TV, not under More, Help and reset (emulator round 3, bug 6)
     rows = rows.concat(wakeRows());
+    rows = rows.concat(stockHomeRows());
     rows.push(info("ver", t("about_version"), ver || t("about_web")));
     rows.push(info("run", t("about_running"), t(run)));
     // what the account sent (names, photos, town, guest Wi-Fi) is changed in the account; this takes it off the TV
     if (peopleNow().some(function (p) { return p.src === "account"; }))
       rows.push({ kind: "action", key: "people-account-clear", label: t("people_account_clear"), danger: true, act: clearAccountHome });
     return rows;
+  }
+  // Back to the TV's own home screen, only on a TV whose app found one to open (Samsung, samsung/app/tizen.js)
+  function stockHomeRows() {
+    var there = false;
+    try { there = !!(TV && TV.openStockHome && TV.hasStockHome && TV.hasStockHome()); } catch (e) {}
+    if (!there) return [];
+    return [{ kind: "action", key: "stock-home", label: t("stock_home"), sub: t("stock_home_sub"), act: function () {
+      SET.msg = "";
+      try { if (TV.openStockHome()) return; } catch (e) {}
+      SET.msg = t("stock_home_none");
+    } }];
   }
   function thisTvName() {
     var n = ACCOUNT && (ACCOUNT.tv_name || ACCOUNT.tv && ACCOUNT.tv.name);
