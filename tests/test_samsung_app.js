@@ -329,12 +329,14 @@ function updater(version, mem, xhr) {
   // how: what the TV does with each id: "hide" (it takes the screen), "blur" (a menu over the page),
   // "nothing" (accepted, nothing shows); anything else is refused
   function tv(how, opts) {
-    const o = Object.assign({ list: Object.keys(how), search: "", status: 200 }, opts || {});
-    const on = {}, opened = [], posts = [], said = [], timers = [];
+    const o = Object.assign({ list: Object.keys(how), search: "", status: 200, postHow: "" }, opts || {});
+    const on = {}, opened = [], posts = [], said = [], timers = [], seq = [];
     const add = (t, f) => { (on[t] = on[t] || []).push(f); }, off = (t, f) => { on[t] = (on[t] || []).filter((x) => x !== f); };
     const fire = (t) => (on[t] || []).slice().forEach((f) => f({}));
     const go = (id, extra, ok, no) => {
-      opened.push(extra ? id + " " + JSON.stringify(extra) : id);
+      const what = extra ? id + " " + JSON.stringify(extra) : id;
+      seq.push(what);
+      opened.push(what);
       if (!how[id]) return no({ name: "NotFoundError" });
       ok();
       if (how[id] === "hide") { s.document.hidden = true; fire("visibilitychange"); }
@@ -356,13 +358,24 @@ function updater(version, mem, xhr) {
       addEventListener: add, removeEventListener: off,
       XMLHttpRequest: function () {
         this.open = (m, url) => { this.url = url; }; this.setRequestHeader = () => {};
-        this.send = (body) => { if (!body) return; posts.push([this.url, JSON.parse(body)]); this.status = o.status; this.onload(); };
+        this.send = (body) => {
+          if (!body) return;
+          posts.push([this.url, JSON.parse(body)]);
+          seq.push("post " + this.url);
+          this.status = o.status;
+          this.onload();
+          // what the TV does with a bridge step it accepted: postHow "hide"/"blur" takes the screen or the focus
+          if (this.status >= 200 && this.status < 300) {
+            if (o.postHow === "hide") { s.document.hidden = true; fire("visibilitychange"); }
+            if (o.postHow === "blur") fire("blur");
+          }
+        };
       }
     };
     s.window = s;
     run("tizen.js", s);
     const wait = () => { let t; while ((t = timers.findIndex((x) => x.ms === 2500)) >= 0) timers.splice(t, 1)[0].fn(); };
-    return { TVOS: s.TVOS, opened, posts, said, wait };
+    return { TVOS: s.TVOS, opened, posts, said, seq, wait };
   }
   const BRIDGE = "?api=http%3A%2F%2Fpi%3A5400&tv=lounge";
   const QUICK = HOME + ' {"entry_point":"quicksetting_key","__NO_RAISE_WINDOW":"enable"}';
@@ -390,9 +403,29 @@ function updater(version, mem, xhr) {
     a = tv(ALL, { search });
     a.TVOS.openSettings(); a.wait();
     assert.deepStrictEqual(a.opened, [QUICK, SET, MENU]);
-    assert.deepStrictEqual(a.posts, search ? [["http://pi:5400/api/launch", { app: "settings", tv: "lounge" }]] : []);
+    assert.deepStrictEqual(a.posts, search ? [["http://pi:5400/api/key", { key: "settings", tv: "lounge" }]] : []);
     assert.deepStrictEqual(a.said, ["settings trying", "settings none"]);
   }
+  // with a bridge the Menu key goes first (measured on the S85F: Back from a menu opened this way closes
+  // only the menu, so it is tried before the app launches): the page loses the screen or the focus, and
+  // nothing is launched
+  for (const postHow of ["hide", "blur"]) {
+    a = tv(ALL, { search: BRIDGE, postHow });
+    a.TVOS.openSettings(); a.wait();
+    assert.deepStrictEqual(a.seq, ["post http://pi:5400/api/key"], "the Menu key took the screen");
+    assert.deepStrictEqual(a.opened, [], "nothing is launched after it");
+    assert.deepStrictEqual(a.said, ["settings trying", "settings open"]);
+  }
+  // the bridge says "sent" but nothing shows: the app launches follow, in the same order as without a bridge
+  a = tv(ALL, { search: BRIDGE });
+  a.TVOS.openSettings(); a.wait();
+  assert.deepStrictEqual(a.seq, ["post http://pi:5400/api/key", QUICK, SET, MENU], "the Menu key first, then the same order as without a bridge");
+  assert.deepStrictEqual(a.said, ["settings trying", "settings none"]);
+  // the bridge refuses: the app launches follow, in the same order as without a bridge
+  a = tv(ALL, { search: BRIDGE, status: 503 });
+  a.TVOS.openSettings(); a.wait();
+  assert.deepStrictEqual(a.seq, ["post http://pi:5400/api/key", QUICK, SET, MENU], "the Menu key was tried first and refused");
+  assert.deepStrictEqual(a.said, ["settings trying", "settings none"]);
   // everything refused, the bridge too
   a = tv({}, { search: BRIDGE, status: 503 });
   a.TVOS.openSettings(); a.wait();

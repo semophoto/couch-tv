@@ -491,8 +491,15 @@
     return true;
   }
 
-  // First the menu the remote's own Settings key opens: Samsung's home app starts it for that key with these two
-  // values (its manifest on a 2025 S85F, XF86KeyQuickSetting). Then the full settings, then the Menu key.
+  // With a bridge the Menu key goes first: POST /api/key {"key": "settings"}, exactly what the phone remote
+  // sends (it presses KEY_MENU, and it works on a bridge without the settings launch too). Measured on an
+  // S85F (2026-12-22), Back from a settings menu opened by the remote's own Settings key or by the bridge's
+  // KEY_MENU closes only the menu, but Back from one opened by our launch of com.samsung.tv.csfs below hides
+  // couch-tv behind Samsung's home instead, and a second press closes the menu. The app launches are the
+  // fallback (no bridge, or the bridge refuses or shows nothing), in the same order as without a bridge. The
+  // first of them is the menu the remote's own Settings key opens: Samsung's home app starts it for that key
+  // with these two values (its manifest on a 2025 S85F, XF86KeyQuickSetting). Then the full settings, then
+  // the Menu key.
   function openSettings() {
     var steps = [
       { app: STOCK_HOME, extra: { entry_point: "quicksetting_key", __NO_RAISE_WINDOW: "enable" } },
@@ -501,7 +508,7 @@
     ];
     // the ones this TV lists first; one it does not list fails at once
     steps = steps.filter(function (x) { return listed(x.app); }).concat(steps.filter(function (x) { return !listed(x.app); }));
-    if (BRIDGE) steps.push({ path: "/api/launch", body: { app: "settings" } });
+    if (BRIDGE) steps.unshift({ path: "/api/key", body: { key: "settings" } });
     return openFirst("settings", steps);
   }
 
