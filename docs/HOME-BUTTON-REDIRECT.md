@@ -88,13 +88,22 @@ evidence in `p3-probe/`):
 
 **auto_start=0 (the STOP rule).** The baseline `auto_start` is `0` on this TV (and on
 couchroot's S90D/Tizen 9). arn0-tv's reference TV had `1`; its docs say stop and research
-if `0`. Research: `apply` writes `auto_start` back **unchanged** (0 -> 0, a no-op write that
-pins the value), and prints `COUCH_AUTO_START_ZERO` so the run output carries the warning.
-The STOP gate is procedural, not code: **P4 runs the first live apply with Salem watching,
-and Salem decides whether `0` is acceptable or apply should set `1`.** Context: CleanFrame
-was applied to this same TV model on Tizen 9 with `auto_start` 0 -> 1, but the Home button
-never opened CleanFrame (that TV later went Tizen 9 -> 10, so the remap may have been reset)
-— inconclusive, which is why this is Salem's call, not a code decision.
+if `0`. Research: `auto_start` controls booting into the home app at power-on (community
+guides: `vconftool set -f -t int .../auto_start 1` "forces the TV to always boot directly
+into the home screen"; Settle and CleanFrame both set it to `1` for power-on). It does
+**not** gate the Home button — the Home button resolves the `main` operation via
+`app_operation`, and P0 proved that works on this TV at `auto_start=0` (couchroot also
+confirms the home assignment survives reboot at `0`). So `apply` writes `auto_start` back
+**unchanged** (0 -> 0, a no-op write that pins the value) and prints `COUCH_AUTO_START_ZERO`
+so the run output carries the warning: the Home-button redirect works, power-on behaviour is
+left as-is. The STOP gate is procedural, not code: **P4 runs the first live apply with Salem
+watching, and Salem decides whether to keep `0` (Home button only) or set `1` (also try
+power-on boot).** Context: CleanFrame was applied to this same TV model on Tizen 9 with
+`auto_start` 0 -> 1, but the Home button never opened CleanFrame (that TV later went
+Tizen 9 -> 10, so the remap may have been reset) — inconclusive, which is why this is
+Salem's call, not a code decision. Note: one community guide reports setting `auto_start` to
+`1` also made the platform update `startup_appid` to the launcher — a side effect to watch
+if Salem opts for `1`.
 
 ## Sources
 
