@@ -7622,6 +7622,10 @@
       { ic: ICONS.sliders, ti: t("gear_home"), sub: updReady() ? t("upd_gear", { v: UPD.latest, c: UPD.current || "" }) : t("gear_home_sub"), act: openSettings },
       { ic: ICONS.gear, ti: t("gear_tv"), sub: t("gear_tv_sub"), act: openTvSettings }
     ];
+    // Back to the TV's own UI (Samsung): same action as the This TV row, here on the gear too so it is one press
+    var canStockUi = false;
+    try { canStockUi = !!(TV && TV.openStockHome && TV.hasStockHome && TV.hasStockHome()); } catch (e) {}
+    if (canStockUi) items.push({ ic: ICONS.livetv, ti: t("back_to_tv_ui"), sub: t("stock_home_sub"), act: function () { closeGear(); paintFocus(); try { if (TV.openStockHome()) return; } catch (e) {} tvNote(t("stock_home_none"), 9000); } });
     if (!GEAR_SHORT && (nativeSettingsScreen() || (ON_TV && !OFFLINE))) {
       items.push({ ic: ICONS.network, ti: t("network"), sub: t("net_sub"), act: function () { closeGear(); paintFocus(); openSettingsScreen("network"); } });
       items.push({ ic: ICONS.bluetooth, ti: t("bluetooth"), sub: t("bt_sub"), act: function () { closeGear(); paintFocus(); openSettingsScreen("bluetooth"); } });
@@ -7682,8 +7686,33 @@
     var done = false;
     try { done = !!(TV && ((TV.launch && tvLaunch(SETTINGS_PKG)) || (TV.openSettings && TV.openSettings()))); } catch (e) {}
     if (done) return;
-    if (OFFLINE) { status(t("tv_settings_none")); return; }
-    api("POST", "/api/launch", { app: "settings" }).catch(function () { status(t("tv_settings_none")); });
+    if (OFFLINE) { tvNote(t("tv_settings_none"), 9000); return; }
+    api("POST", "/api/launch", { app: "settings" }).catch(function () { tvNote(t("tv_settings_none"), 9000); });
+  }
+
+  // A Samsung only learns a moment later whether its settings or home screen came up (samsung/app/tizen.js), so
+  // the screen says what is happening from the press on, and what to press if nothing opened.
+  document.addEventListener("couchtv-open", function (e) {
+    var home = e.detail.what === "home", state = e.detail.state;
+    var text = state === "open" ? "" : state === "trying" ? t(home ? "stock_home_opening" : "tv_settings_opening")
+      : t(home ? "stock_home_none" : "tv_settings_key");
+    if ($("settings").classList.contains("on")) { SET.msg = text; renderSettings(); }
+    else tvNote(text, state === "trying" ? 20000 : 9000);
+  });
+  // A line over any look. The status line and the hint are hidden in some of them (the hint shows on Night only),
+  // so what they said about TV settings was never seen there.
+  var tvNoteT = null;
+  function tvNote(text, ms) {
+    var n = $("tv-note");
+    if (!n) {
+      n = document.createElement("p");
+      n.id = "tv-note"; n.className = "tv-note"; n.setAttribute("role", "status");
+      document.body.appendChild(n);
+    }
+    clearTimeout(tvNoteT);
+    n.textContent = text;
+    n.classList.toggle("on", !!text);
+    if (text) tvNoteT = setTimeout(function () { n.classList.remove("on"); }, ms);
   }
 
   // ---------------- Home settings: couch-tv's own settings screen ----------------
@@ -8058,12 +8087,23 @@
     if (thisTvName()) rows.push(info("tv-name", "Name", thisTvName()));
     // Open Couch TV when the TV comes on: here at the top of This TV, not under More, Help and reset (emulator round 3, bug 6)
     rows = rows.concat(wakeRows());
+    rows = rows.concat(stockHomeRows());
     rows.push(info("ver", t("about_version"), ver || t("about_web")));
     rows.push(info("run", t("about_running"), t(run)));
     // what the account sent (names, photos, town, guest Wi-Fi) is changed in the account; this takes it off the TV
     if (peopleNow().some(function (p) { return p.src === "account"; }))
       rows.push({ kind: "action", key: "people-account-clear", label: t("people_account_clear"), danger: true, act: clearAccountHome });
     return rows;
+  }
+  // Back to the TV's own home screen, only on a TV whose app found one to open (Samsung, samsung/app/tizen.js)
+  function stockHomeRows() {
+    var there = false;
+    try { there = !!(TV && TV.openStockHome && TV.hasStockHome && TV.hasStockHome()); } catch (e) {}
+    if (!there) return [];
+    return [{ kind: "action", key: "stock-home", label: t("stock_home"), sub: t("stock_home_sub"), act: function () {
+      try { if (TV.openStockHome()) return; } catch (e) {}
+      SET.msg = t("stock_home_none");
+    } }];
   }
   function thisTvName() {
     var n = ACCOUNT && (ACCOUNT.tv_name || ACCOUNT.tv && ACCOUNT.tv.name);

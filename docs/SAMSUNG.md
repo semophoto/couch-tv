@@ -143,6 +143,8 @@ TV on the computer:
 | couch-tv home as an app, apps in your order, the remote's arrows, OK and Back | Yes |
 | Opens by itself when the TV is switched on | Yes, with the bridge running |
 | Samsung's own Home button | Still opens Samsung's menu. Press Back or open couch-tv from the app row. Move on an app (hold OK) puts it on the Couch TV home, and the message says so and that the Home button stays Samsung's |
+| Samsung's own settings | Yes: TV settings (the gear tile, a quick button, a dock or a widget) opens the menu the remote's Settings key opens, else the full settings, else, with a bridge, presses the Menu key. If none comes up, the screen says so |
+| Back to Samsung's own home screen | Home settings, This TV, **Go to the TV's own home screen** (shown when the TV lists it, or with a bridge) |
 | Choosing your apps | Hold OK on an app, Hide from home takes it off; More apps, hold OK on an app, Move puts it on the Couch TV home. Move on an app already there picks it up to change its place. Kept on the TV with no computer |
 | Phone remote: keys, volume, mute, open an app | Yes (the TV asks to Allow the remote once). Mute goes over UPnP |
 | More than one TV on one phone remote | Yes: one bridge runs Google TVs and Samsungs together (several entries in `config.json`), the remote's TV menu switches between them |

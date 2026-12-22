@@ -323,4 +323,117 @@ function updater(version, mem, xhr) {
   }
 }
 
+// ---- tizen.js: TV settings opens Samsung's settings, and the way back to Samsung's own home ----
+{
+  const SET = "com.samsung.tv.coba.setting", MENU = "org.tizen.menu", HOME = "com.samsung.tv.csfs";
+  // how: what the TV does with each id: "hide" (it takes the screen), "blur" (a menu over the page),
+  // "nothing" (accepted, nothing shows); anything else is refused
+  function tv(how, opts) {
+    const o = Object.assign({ list: Object.keys(how), search: "", status: 200 }, opts || {});
+    const on = {}, opened = [], posts = [], said = [], timers = [];
+    const add = (t, f) => { (on[t] = on[t] || []).push(f); }, off = (t, f) => { on[t] = (on[t] || []).filter((x) => x !== f); };
+    const fire = (t) => (on[t] || []).slice().forEach((f) => f({}));
+    const go = (id, extra, ok, no) => {
+      opened.push(extra ? id + " " + JSON.stringify(extra) : id);
+      if (!how[id]) return no({ name: "NotFoundError" });
+      ok();
+      if (how[id] === "hide") { s.document.hidden = true; fire("visibilitychange"); }
+      if (how[id] === "blur") fire("blur");
+    };
+    const s = {
+      location: { search: o.search }, COUCH_TIZEN: {}, COUCH_TIZEN_APPS: {}, JSON,
+      localStorage: storage({ "couch.tizen.apps": JSON.stringify(o.list.map((id) => ({ id, name: id, packageId: id }))) }),
+      setTimeout(fn, ms) { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {},
+      CustomEvent: function (type, init) { this.type = type; this.detail = init.detail; },
+      tizen: {
+        ApplicationControlData: function (k, v) { this.k = k; this.v = v; },
+        ApplicationControl: function (op, u, m, c, data) { this.data = data; },
+        application: { getAppsInfo() {}, launch: (id, ok, no) => go(id, null, ok, no),
+          launchAppControl: (c, id, ok, no) => go(id, Object.assign({}, ...c.data.map((d) => ({ [d.k]: d.v[0] }))), ok, no) },
+        tvinputdevice: { registerKey() { throw new Error("no"); } }
+      },
+      document: { hidden: false, addEventListener: add, removeEventListener: off, dispatchEvent: (e) => { said.push(e.detail.what + " " + e.detail.state); } },
+      addEventListener: add, removeEventListener: off,
+      XMLHttpRequest: function () {
+        this.open = (m, url) => { this.url = url; }; this.setRequestHeader = () => {};
+        this.send = (body) => { if (!body) return; posts.push([this.url, JSON.parse(body)]); this.status = o.status; this.onload(); };
+      }
+    };
+    s.window = s;
+    run("tizen.js", s);
+    const wait = () => { let t; while ((t = timers.findIndex((x) => x.ms === 2500)) >= 0) timers.splice(t, 1)[0].fn(); };
+    return { TVOS: s.TVOS, opened, posts, said, wait };
+  }
+  const BRIDGE = "?api=http%3A%2F%2Fpi%3A5400&tv=lounge";
+  const QUICK = HOME + ' {"entry_point":"quicksetting_key","__NO_RAISE_WINDOW":"enable"}';
+  const ALL = { [HOME]: "nothing", [SET]: "nothing", [MENU]: "nothing" };
+
+  // the menu of the remote's Settings key first, never Android's settings; it stops once the page loses the screen or focus
+  for (const how of ["hide", "blur"]) {
+    const a = tv(Object.assign({}, ALL, { [HOME]: how }));
+    assert.strictEqual(a.TVOS.launch("com.android.tv.settings"), true);
+    assert.deepStrictEqual(a.said, ["settings trying"], "said at the press");
+    a.wait();
+    assert.deepStrictEqual(a.opened, [QUICK], how);
+    assert.deepStrictEqual(a.said, ["settings trying", "settings open"]);
+  }
+  // accepted but nothing shows: the next one, each in turn
+  let a = tv(Object.assign({}, ALL, { [SET]: "hide" }));
+  a.TVOS.openSettings(); a.wait();
+  assert.deepStrictEqual(a.opened, [QUICK, SET]);
+  // the parts this TV lists go first
+  a = tv({ [MENU]: "hide" });
+  a.TVOS.openSettings(); a.wait();
+  assert.deepStrictEqual(a.opened, [MENU]);
+  // everything accepted and nothing shown, with and without a bridge that says "sent": never silent
+  for (const search of ["", BRIDGE]) {
+    a = tv(ALL, { search });
+    a.TVOS.openSettings(); a.wait();
+    assert.deepStrictEqual(a.opened, [QUICK, SET, MENU]);
+    assert.deepStrictEqual(a.posts, search ? [["http://pi:5400/api/launch", { app: "settings", tv: "lounge" }]] : []);
+    assert.deepStrictEqual(a.said, ["settings trying", "settings none"]);
+  }
+  // everything refused, the bridge too
+  a = tv({}, { search: BRIDGE, status: 503 });
+  a.TVOS.openSettings(); a.wait();
+  assert.deepStrictEqual(a.said, ["settings trying", "settings none"]);
+  // pressed twice: one chain goes on, and it ends once
+  a = tv(ALL);
+  a.TVOS.openSettings(); a.TVOS.openSettings(); a.wait();
+  assert.deepStrictEqual(a.opened, [QUICK, QUICK, SET, MENU]);
+  assert.deepStrictEqual(a.said, ["settings trying", "settings trying", "settings none"]);
+
+  // Samsung's own home: by its app
+  a = tv({ [HOME]: "hide" });
+  assert.strictEqual(a.TVOS.hasStockHome(), true);
+  a.TVOS.openStockHome(); a.wait();
+  assert.deepStrictEqual(a.opened, [HOME]);
+  assert.deepStrictEqual(a.said, ["home trying", "home open"]);
+  // never the Home key where the app is there: redirected, that key opens couch-tv
+  a = tv({ [HOME]: "nothing" }, { search: BRIDGE });
+  a.TVOS.openStockHome(); a.wait();
+  assert.deepStrictEqual(a.posts, []);
+  assert.deepStrictEqual(a.said, ["home trying", "home none"]);
+  assert.strictEqual(tv({}).TVOS.hasStockHome(), false, "not listed and no bridge: no button");
+  a = tv({}, { search: BRIDGE });
+  assert.strictEqual(a.TVOS.hasStockHome(), true, "a bridge can press Home");
+  a.TVOS.openStockHome(); a.wait();
+  assert.deepStrictEqual(a.posts, [["http://pi:5400/api/key", { key: "smart_hub", tv: "lounge" }]]);
+  assert.deepStrictEqual(a.said, ["home trying", "home none"], "the key was sent and nothing came up");
+
+  // Home settings, This TV: the button is there only when the TV has a home to go to
+  const js = fs.readFileSync(path.join(__dirname, "../tv-home/web/app.js"), "utf8");
+  const fn = /function stockHomeRows\(\) \{[\s\S]*?\n  \}/.exec(js)[0];
+  const rows = (TV, SET2) => new Function("TV", "SET", "t", fn + "; return stockHomeRows();")(TV, SET2 || {}, (k) => k);
+  assert.deepStrictEqual(rows(null), []);
+  assert.deepStrictEqual(rows({ launch() {} }), [], "an Android TV or a browser");
+  assert.deepStrictEqual(rows({ hasStockHome: () => false, openStockHome() {} }), []);
+  let went = 0;
+  const row = rows({ hasStockHome: () => true, openStockHome: () => { went++; return true; } })[0];
+  assert.strictEqual(row.label, "stock_home");
+  row.act();
+  assert.strictEqual(went, 1);
+  assert.ok(/rows\.concat\(stockHomeRows\(\)\)/.test(/function thisTvRows\(\) \{[\s\S]*?\n  \}/.exec(js)[0]));
+}
+
 console.log("Samsung app tests passed.");

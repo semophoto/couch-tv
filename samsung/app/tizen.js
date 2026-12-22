@@ -424,8 +424,99 @@
     x.send(JSON.stringify(TV_ID ? { app: pkg, tv: TV_ID } : { app: pkg }));
   }
 
+  // ---------- Samsung's own settings and home screen ----------
+  // The home asks for "com.android.tv.settings", which no Samsung has. launch() handed that id to Tizen,
+  // answered "opened" and nothing came up, with no message either. These are Samsung's own parts, seen in the
+  // app list of a 2025 S85F (Tizen 9). A launch Tizen accepts can still show nothing (#327), so each one
+  // counts only when this page loses the screen (hidden) or the focus (a menu drawn over it); if not, the next.
+  var SETTINGS = "com.android.tv.settings", STOCK_HOME = "com.samsung.tv.csfs";
+  var OPEN_WAIT = 2500, openTicket = 0;
+  function listed(id) { return tizenApps.some(function (a) { return a.id === id; }); }
+
+  function startApp(id, extra, ok, no) {
+    try {
+      if (!extra) { tizen.application.launch(id, ok, no); return; }
+      var data = Object.keys(extra).map(function (k) { return new tizen.ApplicationControlData(k, [extra[k]]); });
+      tizen.application.launchAppControl(
+        new tizen.ApplicationControl("http://tizen.org/appcontrol/operation/default", null, null, null, data), id, ok, no);
+    } catch (e) { no(e); }
+  }
+
+  function askBridge(path, body, ok, no) {
+    if (!BRIDGE) { no(); return; }
+    var over = false;
+    function end(fn) { if (!over) { over = true; fn(); } }
+    try {
+      if (TV_ID) body.tv = TV_ID;
+      var x = new XMLHttpRequest();
+      x.open("POST", BRIDGE + path);
+      x.setRequestHeader("Content-Type", "application/json");
+      if (S.key) x.setRequestHeader("Authorization", "Bearer " + S.key);
+      x.timeout = 8000;
+      x.onload = function () { end(x.status >= 200 && x.status < 300 ? ok : no); };
+      x.onerror = x.ontimeout = function () { end(no); };
+      x.send(JSON.stringify(body));
+    } catch (e) { end(no); }
+  }
+
+  // what: "settings" or "home". state: "trying", "open", or "none" (app.js puts it on the screen, never silence)
+  function tell(what, state) {
+    document.dispatchEvent(new CustomEvent("couchtv-open", { detail: { what: what, state: state } }));
+  }
+
+  // steps: { app, extra } opens a Samsung part, { path, body } asks the bridge to press a key. None is taken
+  // at its word: the TV saying "launched" or the bridge "sent" is not a screen.
+  function openFirst(what, steps) {
+    var mine = ++openTicket, left = false;
+    function gone() { left = true; }
+    function hid() { if (document.hidden) left = true; }
+    window.addEventListener("blur", gone);
+    document.addEventListener("visibilitychange", hid);
+    function stop(state) {
+      window.removeEventListener("blur", gone);
+      document.removeEventListener("visibilitychange", hid);
+      send("log", what + ": " + state);
+      if (mine === openTicket) tell(what, state);
+    }
+    tell(what, "trying");
+    (function attempt(i) {
+      if (mine !== openTicket || left || document.hidden) { stop("open"); return; }
+      if (i >= steps.length) { stop("none"); return; }
+      var step = steps[i], over = false;
+      function next() { if (!over) { over = true; attempt(i + 1); } }
+      function taken() { send("log", what + ": sent " + (step.app || step.path)); setTimeout(next, OPEN_WAIT); }
+      if (step.path) askBridge(step.path, step.body, taken, next);
+      else startApp(step.app, step.extra, taken, function (e) { send("log", what + ": " + step.app + " " + errText(e)); next(); });
+    })(0);
+    return true;
+  }
+
+  // First the menu the remote's own Settings key opens: Samsung's home app starts it for that key with these two
+  // values (its manifest on a 2025 S85F, XF86KeyQuickSetting). Then the full settings, then the Menu key.
+  function openSettings() {
+    var steps = [
+      { app: STOCK_HOME, extra: { entry_point: "quicksetting_key", __NO_RAISE_WINDOW: "enable" } },
+      { app: "com.samsung.tv.coba.setting" },
+      { app: "org.tizen.menu" }
+    ];
+    // the ones this TV lists first; one it does not list fails at once
+    steps = steps.filter(function (x) { return listed(x.app); }).concat(steps.filter(function (x) { return !listed(x.app); }));
+    if (BRIDGE) steps.push({ path: "/api/launch", body: { app: "settings" } });
+    return openFirst("settings", steps);
+  }
+
+  // Samsung's own home screen, by its app and not the Home key: with the Home button redirected to couch-tv
+  // (docs/HOME-BUTTON-REDIRECT.md) that key opens couch-tv. The key is only for a TV that does not list the app.
+  function hasStockHome() { return listed(STOCK_HOME) || !!BRIDGE; }
+  function openStockHome() {
+    var steps = [{ app: STOCK_HOME }];
+    if (BRIDGE && !listed(STOCK_HOME)) steps.push({ path: "/api/key", body: { key: "smart_hub" } });
+    return openFirst("home", steps);
+  }
+
   function launch(pkg) {
     if (pkg === SKY) return openSky();
+    if (pkg === SETTINGS) return openSettings();
     var a = byPkg[pkg], m = MAP[pkg];
     var ids = a ? [a.id] : [];
     if (m) (m.ids || []).concat(m.app ? [m.app] : []).forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
@@ -490,6 +581,10 @@
     launch: launch,
     iconUrl: iconUrl,
     openInput: openInput,
+    openSettings: openSettings,
+    // Home settings, This TV: the way back to Samsung's own home screen
+    hasStockHome: hasStockHome,
+    openStockHome: openStockHome,
     bannerUrl: function () { return null; },
     // Samsung keeps its own Home button and home screen for itself: app.js says so where a user may
     // read "home" as Samsung's (Move on an app, docs/SAMSUNG.md)
