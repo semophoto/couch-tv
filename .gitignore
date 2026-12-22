@@ -53,9 +53,11 @@ tv-home/web/loop/
 # Your own app logos for the Samsung home (samsung/build.py)
 samsung/my-logos/
 
-# .NET helper build output (samsung/native, P1 home-button redirect)
+# .NET helper build output (samsung/native, P1+P3 home-button redirect)
 samsung/native/bin/
 samsung/native/obj/
+samsung/native/control/bin/
+samsung/native/control/obj/
 
 # LG Developer Mode key for the Docker example (examples/docker)
 lg-key/

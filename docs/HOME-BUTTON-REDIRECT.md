@@ -1,6 +1,6 @@
 # Feature plan: Home-button redirect on Samsung (guarded native helpers)
 
-Status: P2 done — runner `samsung/native/run_home.py` (model guard -> stage -> run -> capture -> clean up; `save-baseline` mode) plus an off-TV baseline in Control.cs shape `{Home, Strings, Autostart}` (matches P0's `baseline-s85f.json`; path via the `BASELINE` env var, never committed). It runs as uid 0 over the hyperuart transport, in the build container (tv-bridge is SSH-unreachable from here); the helper is re-staged every run and the TV's settings are left unchanged. P1 done — read-only query helper `samsung/native/Query.cs` (runner `run-query.sh`) verified on the S85F (uid 0, 32-bit, firmware `T-PTMFUABC-0100`). Control.cs (apply/restore) is next.
+Status: P3 done — control helper `samsung/native/control/Control.cs` (query/verify/apply/restore) ported and wired into the P2 runner (`run_home.py control <sub>`). Dry `verify` PASSES on the S85F (live == baseline); **apply NOT run on the real TV yet** (P4, Salem watching). P2 done — runner `samsung/native/run_home.py` (model guard -> stage -> run -> capture -> clean up; `save-baseline` mode) plus an off-TV baseline in Control.cs shape `{Home, Strings, Autostart}` (matches P0's `baseline-s85f.json`; path via the `BASELINE` env var, never committed). It runs as uid 0 over the hyperuart transport, in the build container (tv-bridge is SSH-unreachable from here); the helper is re-staged every run and the TV's settings are left unchanged. P1 done — read-only query helper `samsung/native/Query.cs` (runner `run-query.sh`) verified on the S85F (uid 0, 32-bit, firmware `T-PTMFUABC-0100`).
 
 ## The gap
 
@@ -51,6 +51,50 @@ Q70B / Tizen 6.5 / armv7:
    `com.samsung.tv.csfs` reachable for exactly this reason).
 4. Per-device baseline file stored off the TV (bridge host), never committed.
 5. Re-query after firmware updates; treat `auto_start=0` TVs as untested.
+
+## P3 findings (Tizen-10 adaptations, verified on the S85F)
+
+The control helper is `samsung/native/control/Control.cs` (assembly `couchhomecontrol`),
+run by the P2 runner as `run_home.py control {query|verify|apply|restore}`. Guards are
+re-derived, not copied: 32-bit + **uid 0** (root via hyperuart) + firmware
+`T-PTMFUABC-0100`. Dry `verify` passes on the real TV; apply is NOT run from this card.
+
+What the arn0-tv/CleanFrame method needed on Tizen 10 (all probed on the real TV,
+evidence in `p3-probe/`):
+
+- **READ home via aul**, and **READ string keys via `/usr/bin/vconftool get`** (native,
+  fresh process: reliable). In-process `vconf_get_str` on `db/appfw/home_appid` is flaky
+  (null on most consecutive reads, P0).
+- **WRITE `db/appfw/home_appid` via `/usr/bin/vconftool set -f -t string`.** In-process
+  `vconf_set_str` returns rc=-1 on this TV (P0). The couchroot "privilege fields became 0"
+  theory is **ruled out**: `buxton2ctl get-read-priv`/`get-write-priv system
+  db/appfw/home_appid` both already return
+  `http://tizen.org/privilege/internal/default/public` (same as `auto_start`, which
+  `vconf_set_int` writes fine). So rc=-1 is a vconf client issue, not a privilege issue;
+  no `buxton2ctl set-*-priv` fix is needed. `vconftool set -f` is the proven write path
+  (change + restore + readback all correct).
+- **`app_operation_set_current_app` does NOT update `db/appfw/home_appid`** (probe: set
+  main op -> `CouchTVApp.Home`, `home_appid` stayed `com.samsung.tv.csfs`). apply therefore
+  writes `home_appid` explicitly, exactly as arn0-tv does.
+- **Package dir is `/opt/usr/home/owner/apps_rw/CouchTVApp`** — package name `CouchTVApp`,
+  NOT the app id `CouchTVApp.Home`. apply checks this dir exists.
+- **`libapp-context-manager-common.so` + `util_is_appbooting_supported_webapp_byappid` exist
+  on Tizen 10** (P1 read `launcher_boot_supported=1`), so the boot-eligibility check is kept.
+- **Transport limits:** the hyperuart shell truncates command lines over ~150 chars, and
+  Tizen's `uep/bash` refuses **unsigned `.sh` files**, so there is no wrapper script; the
+  runner sends a direct `cd <dir> && /usr/bin/dotnet ...` command and stages the baseline
+  under the short name `cb.json` to fit. `sdb push` does **not** land in `/tmp` on this TV
+  (reports ok, file never appears), so everything stages in `/home/owner/share/tmp/sdk_tools`.
+
+**auto_start=0 (the STOP rule).** The baseline `auto_start` is `0` on this TV (and on
+couchroot's S90D/Tizen 9). arn0-tv's reference TV had `1`; its docs say stop and research
+if `0`. Research: `apply` writes `auto_start` back **unchanged** (0 -> 0, a no-op write that
+pins the value), and prints `COUCH_AUTO_START_ZERO` so the run output carries the warning.
+The STOP gate is procedural, not code: **P4 runs the first live apply with Salem watching,
+and Salem decides whether `0` is acceptable or apply should set `1`.** Context: CleanFrame
+was applied to this same TV model on Tizen 9 with `auto_start` 0 -> 1, but the Home button
+never opened CleanFrame (that TV later went Tizen 9 -> 10, so the remap may have been reset)
+— inconclusive, which is why this is Salem's call, not a code decision.
 
 ## Sources
 

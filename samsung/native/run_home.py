@@ -12,6 +12,13 @@ Modes:
                  to the baseline path. Refuses to overwrite an existing baseline
                  unless --force is given, so the baseline is never clobbered by a
                  later (applied-state) run.
+  control SUB    run the P3 control helper (samsung/native/control/Control.cs):
+                   control query            read-only snapshot (no baseline needed)
+                   control verify           live == baseline? (DRY: no writes)
+                   control apply            baseline -> CouchTVApp.Home (writes)
+                   control restore          CouchTVApp.Home -> baseline (writes)
+                 SUB is one of query/verify/apply/restore. verify/apply/restore
+                 stage the off-TV baseline JSON alongside the helper.
 
 Guards:
   - model guard: the TV's port-8001 REST API must report modelName ==
@@ -47,11 +54,23 @@ SDB = os.environ.get("SDB", "/home/hermes/samsung/research-&-scan/tv-optimise/to
 TV = os.environ.get("TV", "10.10.0.115:26101")
 TV_IP = os.environ.get("TV_IP", "10.10.0.115")
 HELPER_DIR = Path(os.environ.get("HELPER_DIR", str(HERE / "bin/Release/net8.0/linux-arm")))
+CONTROL_DIR = Path(os.environ.get("CONTROL_DIR", str(HERE / "control/bin/Release/net8.0/linux-arm")))
 BASELINE = Path(os.environ.get("BASELINE", "/home/hermes/samsung/couch-tv-home-baseline.json"))
 
 TV_DIR = "/home/owner/share/tmp/sdk_tools"
 HELPER_BASE = "couchhomequery"
 HELPER_FILES = [HELPER_BASE + ".dll", HELPER_BASE + ".runtimeconfig.json", HELPER_BASE + ".deps.json"]
+# P3 control helper: staged as couchhomecontrol.* in the PROVEN TV_DIR
+# (/home/owner/share/tmp/sdk_tools). sdb push does NOT land in /tmp on this TV
+# (P3 dbg: push reports ok but the file never appears), so TV_DIR it is. The
+# baseline is staged under the short name cb.json: the full helper command with
+# a long baseline name is ~160 chars and the hyperuart transport truncates over
+# ~150; with cb.json it is ~137. cb.json does not match the couchhomecontrol.*
+# cleanup glob, so cleanup_control removes it in a second call.
+CONTROL_BASE = "couchhomecontrol"
+CONTROL_FILES = [CONTROL_BASE + ".dll", CONTROL_BASE + ".runtimeconfig.json", CONTROL_BASE + ".deps.json"]
+CONTROL_BASELINE_NAME = "cb.json"
+CONTROL_SUBCMDS = ("query", "verify", "apply", "restore")
 
 EXPECTED_MODEL = "QA77S85FAEXSA"
 FIRMWARE_GUARD = "T-PTMFUABC-0100"
@@ -258,11 +277,107 @@ def save_baseline(snapshot, force=False):
     print("baseline written: %s" % BASELINE)
 
 
+def stage_control(subcmd):
+    """Stage the control helper (+ the off-TV baseline for verify/apply/restore).
+
+    Stages to the proven TV_DIR. The baseline goes under the short name cb.json
+    so the run command fits the ~150-char hyperuart limit (see CONTROL_BASELINE_NAME).
+    No wrapper script: Tizen's uep/bash refuses unsigned .sh files (P3).
+    """
+    for name in CONTROL_FILES:
+        src = CONTROL_DIR / name
+        if not src.is_file():
+            die("control helper file missing: %s (rebuild: dotnet publish samsung/native/control "
+                "-c Release -p:SelfContained=false -p:PublishSingleFile=false)" % src)
+        sdb(["-s", TV, "push", str(src), TV_DIR + "/" + name])
+    if subcmd != "query":
+        if not BASELINE.is_file():
+            die("baseline missing: %s (create it first: run_home.py save-baseline)" % BASELINE)
+        sdb(["-s", TV, "push", str(BASELINE), TV_DIR + "/" + CONTROL_BASELINE_NAME])
+    print("staged: " + ", ".join(CONTROL_FILES) +
+          ("" if subcmd == "query" else ", " + CONTROL_BASELINE_NAME))
+
+
+def run_control(subcmd):
+    """Run the control helper on the TV; return its raw output.
+
+    `cd TV_DIR && /usr/bin/dotnet couchhomecontrol.dll SUBCMD [cb.json]`
+    (~137 chars, under the ~150-char hyperuart limit). The helper reads the
+    baseline relative to its cwd (the staged dir).
+    """
+    args = subcmd if subcmd == "query" else subcmd + " " + CONTROL_BASELINE_NAME
+    cmd = "cd %s && /usr/bin/dotnet %s.dll %s" % (TV_DIR, CONTROL_BASE, args)
+    return hyperuart(cmd, timeout=120)
+
+
+def cleanup_control():
+    """Remove the staged control files (two calls: cb.json is outside the glob)."""
+    try:
+        hyperuart("rm -f %s/%s.*" % (TV_DIR, CONTROL_BASE), timeout=30)
+        hyperuart("rm -f %s/%s" % (TV_DIR, CONTROL_BASELINE_NAME), timeout=30)
+        print("cleaned up staged control files")
+    except Exception as ex:
+        print("warning: cleanup failed (%s); staged files remain in %s" % (ex, TV_DIR), file=sys.stderr)
+
+
+def parse_control(out):
+    """Parse control-helper output. Returns (marker_line, snapshot_lines).
+
+    marker_line is the COUCH_* result line (COUCH_QUERY/VERIFY_OK/APPLIED/
+    RESTORED=<json>) or None. snapshot_lines are the key=value lines between
+    CONTROL_BEGIN/CONTROL_END. GC_INFO noise lines are ignored (they carry no
+    '=' or are not known keys).
+    """
+    for line in out.splitlines():
+        if line.startswith("COUCH_ABORTED"):
+            raise RuntimeError("helper aborted: " + line)
+    marker = None
+    for line in out.splitlines():
+        for prefix in ("COUCH_QUERY=", "COUCH_VERIFY_OK=", "COUCH_APPLIED=", "COUCH_RESTORED="):
+            if line.startswith(prefix):
+                marker = line
+    snap = []
+    if "CONTROL_BEGIN" in out and "CONTROL_END" in out:
+        body = out.split("CONTROL_BEGIN", 1)[1].split("CONTROL_END", 1)[0]
+        for line in body.splitlines():
+            line = line.strip()
+            if line and "=" in line and not line.startswith("[GC_INFO]"):
+                snap.append(line)
+    return marker, snap
+
+
+def control(subcmd):
+    model_guard()
+    connect()
+    stage_control(subcmd)
+    try:
+        out = run_control(subcmd)
+    finally:
+        cleanup_control()
+    print(out)  # record the raw helper output
+    marker, snap = parse_control(out)
+    if marker is None:
+        die("control %s produced no COUCH_* result line; raw output above" % subcmd)
+    print("RESULT: " + marker)
+    if subcmd == "verify":
+        print("VERIFY: PASS (live == baseline; dry run, nothing written)")
+    elif subcmd == "apply":
+        print("APPLY: done (TV home is now %s)" % TARGET_APP)
+    elif subcmd == "restore":
+        print("RESTORE: done (TV home back to the baseline)")
+    return 0
+
+
 def main(argv):
     mode = argv[1] if len(argv) > 1 else "query"
     force = "--force" in argv[2:]
+    if mode == "control":
+        subcmd = argv[2] if len(argv) > 2 else ""
+        if subcmd not in CONTROL_SUBCMDS:
+            die("usage: run_home.py control {%s}" % "|".join(CONTROL_SUBCMDS))
+        return control(subcmd)
     if mode not in ("query", "save-baseline"):
-        die("unknown mode %r; use query or save-baseline" % mode)
+        die("unknown mode %r; use query, save-baseline, or control" % mode)
 
     model_guard()
     connect()
