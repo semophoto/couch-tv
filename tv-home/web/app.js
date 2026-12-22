@@ -7682,16 +7682,34 @@
     var done = false;
     try { done = !!(TV && ((TV.launch && tvLaunch(SETTINGS_PKG)) || (TV.openSettings && TV.openSettings()))); } catch (e) {}
     if (done) return;
-    if (OFFLINE) { status(t("tv_settings_none")); return; }
-    api("POST", "/api/launch", { app: "settings" }).catch(function () { status(t("tv_settings_none")); });
+    if (OFFLINE) { tvNote(t("tv_settings_none"), 9000); return; }
+    api("POST", "/api/launch", { app: "settings" }).catch(function () { tvNote(t("tv_settings_none"), 9000); });
   }
 
-  // A Samsung only learns a moment later that its settings or home screen did not open (samsung/app/tizen.js)
-  document.addEventListener("couchtv-open-failed", function (e) {
-    var text = t(e.detail === "home" ? "stock_home_none" : "tv_settings_none");
+  // A Samsung only learns a moment later whether its settings or home screen came up (samsung/app/tizen.js), so
+  // the screen says what is happening from the press on, and what to press if nothing opened.
+  document.addEventListener("couchtv-open", function (e) {
+    var home = e.detail.what === "home", state = e.detail.state;
+    var text = state === "open" ? "" : state === "trying" ? t(home ? "stock_home_opening" : "tv_settings_opening")
+      : t(home ? "stock_home_none" : "tv_settings_key");
     if ($("settings").classList.contains("on")) { SET.msg = text; renderSettings(); }
-    else status(text);
+    else tvNote(text, state === "trying" ? 20000 : 9000);
   });
+  // A line over any look. The status line and the hint are hidden in some of them (the hint shows on Night only),
+  // so what they said about TV settings was never seen there.
+  var tvNoteT = null;
+  function tvNote(text, ms) {
+    var n = $("tv-note");
+    if (!n) {
+      n = document.createElement("p");
+      n.id = "tv-note"; n.className = "tv-note"; n.setAttribute("role", "status");
+      document.body.appendChild(n);
+    }
+    clearTimeout(tvNoteT);
+    n.textContent = text;
+    n.classList.toggle("on", !!text);
+    if (text) tvNoteT = setTimeout(function () { n.classList.remove("on"); }, ms);
+  }
 
   // ---------------- Home settings: couch-tv's own settings screen ----------------
   // A tvOS style list: the sections on the left, their rows on the right. Up and down move, OK
@@ -8079,7 +8097,6 @@
     try { there = !!(TV && TV.openStockHome && TV.hasStockHome && TV.hasStockHome()); } catch (e) {}
     if (!there) return [];
     return [{ kind: "action", key: "stock-home", label: t("stock_home"), sub: t("stock_home_sub"), act: function () {
-      SET.msg = "";
       try { if (TV.openStockHome()) return; } catch (e) {}
       SET.msg = t("stock_home_none");
     } }];

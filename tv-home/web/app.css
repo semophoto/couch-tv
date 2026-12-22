@@ -3431,6 +3431,7 @@ html.lq-edge.dock-liquid.dock-mac:not(.lighter).theme-night .app.focus .label sp
 .tile.has-new .t i,
 .tile.has-new .caption span {
   color: #ffd60a;
+}
 .sr-only {
   position: absolute;
   width: 1px;
@@ -3441,4 +3442,12 @@ html.lq-edge.dock-liquid.dock-mac:not(.lighter).theme-night .app.focus .label sp
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* a line about the TV's own settings or home screen, over every look (app.js, tvNote) */
+.tv-note { display: none; }
+.tv-note.on {
+  display: block; position: fixed; left: 50%; bottom: 3.75rem; z-index: 9999; max-width: 75rem; margin: 0;
+  padding: 1rem 1.75rem; border-radius: 1rem; background: rgba(16, 16, 20, 0.94); color: #f5f5f7;
+  font-size: 1.5rem; line-height: 1.35; text-align: center; -webkit-transform: translateX(-50%); transform: translateX(-50%);
 }

@@ -15,7 +15,8 @@ const I18N = sandbox.window.I18N, S = I18N.strings;
 const KEYS = ['set_title', 'set_phone', 'set_phone_sub', 'set_phone2_head', 'set_phone2_sub', 'set_phone2_sub_nocode', 'sec_phone', 'sec_picture',
   'sec_remote', 'sec_thistv', 'sec_more', 'sec_help', 'set_more_hint', 'sec_music',
   'spotify_card_style', 'spotify_mini_align', 'spotify_heading_np', 'np_shuffle', 'np_repeat_one', 'music_sleep_set',
-  'audio_output', 'audio_out_wired', 'stock_home', 'stock_home_sub', 'stock_home_none'];
+  'audio_output', 'audio_out_wired', 'stock_home', 'stock_home_sub', 'stock_home_none',
+  'tv_settings_opening', 'tv_settings_key', 'stock_home_opening'];
 const holes = (s) => (String(s).match(/\{\w+\}/g) || []).sort().join(',');
 I18N.langs.forEach(function (l) {
   if (l.id === 'en') return;

@@ -459,54 +459,58 @@
     } catch (e) { end(no); }
   }
 
-  // steps: { app, extra } opens a Samsung part, { path, body } asks the bridge to press a key. "last" is
-  // believed once the TV takes it: its menu may leave this page both on screen and focused.
+  // what: "settings" or "home". state: "trying", "open", or "none" (app.js puts it on the screen, never silence)
+  function tell(what, state) {
+    document.dispatchEvent(new CustomEvent("couchtv-open", { detail: { what: what, state: state } }));
+  }
+
+  // steps: { app, extra } opens a Samsung part, { path, body } asks the bridge to press a key. None is taken
+  // at its word: the TV saying "launched" or the bridge "sent" is not a screen.
   function openFirst(what, steps) {
     var mine = ++openTicket, left = false;
     function gone() { left = true; }
     function hid() { if (document.hidden) left = true; }
     window.addEventListener("blur", gone);
     document.addEventListener("visibilitychange", hid);
-    function stop() {
+    function stop(state) {
       window.removeEventListener("blur", gone);
       document.removeEventListener("visibilitychange", hid);
+      send("log", what + ": " + state);
+      if (mine === openTicket) tell(what, state);
     }
+    tell(what, "trying");
     (function attempt(i) {
-      if (mine !== openTicket || left || document.hidden) { stop(); return; }
-      if (i >= steps.length) {
-        stop();
-        send("log", what + ": nothing opened");
-        document.dispatchEvent(new CustomEvent("couchtv-open-failed", { detail: what }));   // app.js says so
-        return;
-      }
+      if (mine !== openTicket || left || document.hidden) { stop("open"); return; }
+      if (i >= steps.length) { stop("none"); return; }
       var step = steps[i], over = false;
       function next() { if (!over) { over = true; attempt(i + 1); } }
-      if (step.path) { askBridge(step.path, step.body, stop, next); return; }
-      startApp(step.app, step.extra, function () {
-        send("log", what + ": launched " + step.app);
-        if (step.last) { stop(); return; }
-        setTimeout(next, OPEN_WAIT);
-      }, function (e) { send("log", what + ": " + step.app + " " + errText(e)); next(); });
+      function taken() { send("log", what + ": sent " + (step.app || step.path)); setTimeout(next, OPEN_WAIT); }
+      if (step.path) askBridge(step.path, step.body, taken, next);
+      else startApp(step.app, step.extra, taken, function (e) { send("log", what + ": " + step.app + " " + errText(e)); next(); });
     })(0);
     return true;
   }
 
+  // First the menu the remote's own Settings key opens: Samsung's home app starts it for that key with these two
+  // values (its manifest on a 2025 S85F, XF86KeyQuickSetting). Then the full settings, then the Menu key.
   function openSettings() {
-    var apps = ["com.samsung.tv.coba.setting", "org.tizen.menu"];
+    var steps = [
+      { app: STOCK_HOME, extra: { entry_point: "quicksetting_key", __NO_RAISE_WINDOW: "enable" } },
+      { app: "com.samsung.tv.coba.setting" },
+      { app: "org.tizen.menu" }
+    ];
     // the ones this TV lists first; one it does not list fails at once
-    var steps = apps.filter(listed).concat(apps.filter(function (id) { return !listed(id); }))
-      .map(function (id) { return { app: id }; });
+    steps = steps.filter(function (x) { return listed(x.app); }).concat(steps.filter(function (x) { return !listed(x.app); }));
     if (BRIDGE) steps.push({ path: "/api/launch", body: { app: "settings" } });
-    // the quick settings menu, asked for the way the remote's own quick settings key does
-    steps.push({ app: STOCK_HOME, extra: { entry_point: "quicksetting_key" }, last: true });
     return openFirst("settings", steps);
   }
 
-  // Samsung's own home screen: there when the TV lists it, or when a bridge can press the Home key
+  // Samsung's own home screen, by its app and not the Home key: with the Home button redirected to couch-tv
+  // (docs/HOME-BUTTON-REDIRECT.md) that key opens couch-tv. The key is only for a TV that does not list the app.
   function hasStockHome() { return listed(STOCK_HOME) || !!BRIDGE; }
   function openStockHome() {
     var steps = [{ app: STOCK_HOME }];
-    if (BRIDGE) steps.push({ path: "/api/key", body: { key: "smart_hub" } });
+    if (BRIDGE && !listed(STOCK_HOME)) steps.push({ path: "/api/key", body: { key: "smart_hub" } });
     return openFirst("home", steps);
   }
 
